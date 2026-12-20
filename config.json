@@ -1,0 +1,8 @@
+{
+  "youtube_api_key": "",
+  "theme": "terminal",
+  "default_quality": "BEST_QUALITY",
+  "download_path": "downloads",
+  "video_format": "mp4",
+  "audio_format": "mp3"
+}

@@ -1,0 +1,10 @@
+# YouTube Downloader Dependencies (Updated 20.12.2026)
+yt-dlp>=2026.12.14
+yt-dlp-ejs>=0.9.0
+packaging
+pycryptodomex
+brotli
+mutagen
+websockets
+certifi
+requests

@@ -1,0 +1,25 @@
+name: Downloader checks
+on:
+  push:
+    branches: ["master", "fix/**", "audit/**"]
+  pull_request:
+  workflow_dispatch:
+jobs:
+  python-checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Compile all Python source files
+        run: python -m compileall -q .
+      - name: Smoke-test URL normalization
+        run: |
+          python - <<'PY'
+          from url_utils import normalize_youtube_url
+
+          assert normalize_youtube_url("https://youtu.be/dQw4w9WgXcQ") == "https://youtu.be/dQw4w9WgXcQ"
+          assert normalize_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123") == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+          print("url_utils OK")
+          PY
