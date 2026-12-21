@@ -17,10 +17,20 @@ jobs:
       - name: Smoke-test URL normalization
         run: |
           python - <<'PY'
-          from url_utils import normalize_youtube_url
+          from url_utils import normalize_media_url, normalize_x_url, normalize_youtube_url
 
           assert normalize_youtube_url("https://youtu.be/dQw4w9WgXcQ") == "https://youtu.be/dQw4w9WgXcQ"
           assert normalize_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123") == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+          assert normalize_x_url("https://twitter.com/Test_User/status/1234567890?s=20") == "https://x.com/Test_User/status/1234567890"
+          assert normalize_x_url("https://mobile.twitter.com/Test_User/status/1234567890/video/1") == "https://x.com/Test_User/status/1234567890/video/1"
+          assert normalize_media_url("https://x.com/i/web/status/1234567890") == "https://x.com/i/web/status/1234567890"
+          assert normalize_media_url("https://x.com/statuses/1234567890") == "https://x.com/statuses/1234567890"
+          try:
+              normalize_media_url("https://example.com/user/status/1234567890")
+          except ValueError:
+              pass
+          else:
+              raise AssertionError("non-YouTube/X URL must be rejected")
           print("url_utils OK")
           PY
       - name: Smoke-test dependency helpers

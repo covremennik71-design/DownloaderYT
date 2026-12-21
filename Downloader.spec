@@ -42,6 +42,7 @@ a = Analysis(
         'yt_dlp',
         'yt_dlp.extractor',
         'yt_dlp.extractor.youtube',
+        'yt_dlp.extractor.twitter',
         'tkinter',
         'tkinter.ttk',
         'tkinter.filedialog',

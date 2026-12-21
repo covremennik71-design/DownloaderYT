@@ -1,4 +1,4 @@
-# YouTube Downloader
+# YouTube / X Downloader
 
 [Русская версия](#русский) · [English](#english)
 
@@ -8,12 +8,14 @@
 
 ### О проекте
 
-YouTube Downloader — настольное приложение на Python/Tkinter в стиле терминала для получения информации о видео YouTube и сохранения видео или аудио. Приложение проверяет ссылку, получает метаданные через `yt-dlp`, показывает доступные качества и скачивает выбранный формат. Для объединения видео и аудио и извлечения MP3 используется FFmpeg.
+YouTube / X Downloader — настольное приложение на Python/Tkinter в стиле терминала для получения информации о видео YouTube и публикациях X (Twitter) и сохранения видео или аудио. Приложение проверяет ссылку, получает метаданные через `yt-dlp`, показывает доступные качества и скачивает выбранный формат. Для объединения видео и аудио и извлечения MP3 используется FFmpeg.
 
 ### Возможности
 
 - строгая проверка ссылок YouTube (`youtube.com`, `youtu.be`, `m.youtube.com`, `music.youtube.com`, Shorts, embed, live);
-- получение названия, канала, длительности и доступных качеств видео;
+- проверка ссылок X/Twitter (`x.com`, `twitter.com`, публикации, в том числе `/video/1`);
+- загрузка видео и GIF из публикаций X; фотографии из X не скачиваются;
+- получение названия, канала/автора, длительности и доступных качеств видео;
 - выбор качества: от 144P до 4K, `BEST_QUALITY` и `AUDIO_ONLY_MP3`;
 - выбор папки для сохранения;
 - отображение прогресса и скорости загрузки, кнопка отмены;
@@ -31,7 +33,7 @@ YouTube Downloader — настольное приложение на Python/Tki
 - Windows 10/11 для запуска через `RD.vbs` (сам `downloader.py` можно запускать на любой ОС с Python и Tkinter);
 - Python 3.10+ с Tkinter (в установщике с python.org входит по умолчанию);
 - для `RD.vbs`: `pythonw.exe` должен быть доступен в `PATH`;
-- интернет для автоматической проверки версий зависимостей на PyPI и загрузки FFmpeg (~120 МБ);
+- интернет для получения метаданных и загрузки с YouTube/X, автоматической проверки версий зависимостей на PyPI и загрузки FFmpeg (~120 МБ);
 - FFmpeg — необязателен для обычной загрузки одним потоком, но нужен для объединения видео и аудио в максимальном качестве и для `AUDIO_ONLY_MP3`.
 
 ### Установка и запуск
@@ -54,11 +56,13 @@ python downloader.py
 
 ### Использование
 
-1. Вставьте ссылку на видео YouTube в поле `URL_INPUT`.
-2. Нажмите `[ GET_INFO ]`, чтобы получить название, канал, длительность и список качеств.
+1. Вставьте ссылку на видео YouTube или публикацию X (Twitter) в поле `URL_INPUT (YouTube / X)`.
+2. Нажмите `[ GET_INFO ]`, чтобы получить название, канал/автора, длительность и список качеств.
 3. Выберите качество и при необходимости папку сохранения.
 4. Нажмите `[ START_DL ]` для начала загрузки; `[ ABORT ]` останавливает текущую загрузку.
 5. Кнопка `[SETTINGS]` открывает настройки API-ключа, качества по умолчанию, поиска FFmpeg и обновления зависимостей.
+
+Для X поддерживаются публичные публикации с видео и GIF. Закрытые, NSFW и удалённые посты могут требовать авторизации и быть недоступны; фотографии из X не скачиваются.
 
 ### Конфигурация
 
@@ -116,7 +120,7 @@ python -m PyInstaller --clean --noconfirm Downloader.spec
 | Файл | Назначение |
 |---|---|
 | `downloader.py` | Основное приложение: интерфейс Tkinter, загрузка через `yt-dlp`, работа с FFmpeg |
-| `url_utils.py` | Проверка и нормализация ссылок YouTube |
+| `url_utils.py` | Проверка и нормализация ссылок YouTube и X (Twitter) |
 | `dependency_utils.py` | Проверка версий на PyPI и обновление зависимостей через pip |
 | `ffmpeg_utils.py` | Поиск FFmpeg, загрузка, проверка SHA-256, распаковка и проверка запуска |
 | `ffmpeg_auto.py` | Автономный скрипт поиска и установки FFmpeg |
@@ -137,7 +141,7 @@ python -m PyInstaller --clean --noconfirm Downloader.spec
 
 ### Правовое примечание
 
-Используйте приложение только для материалов, которые вы вправе сохранять. Соблюдайте условия использования YouTube, авторские права и применимое законодательство.
+Используйте приложение только для материалов, которые вы вправе сохранять. Соблюдайте условия использования YouTube и X (Twitter), авторские права и применимое законодательство.
 
 ---
 
@@ -145,12 +149,14 @@ python -m PyInstaller --clean --noconfirm Downloader.spec
 
 ### About
 
-YouTube Downloader is a terminal-style desktop application built with Python and Tkinter for retrieving YouTube video information and saving video or audio. It validates the URL, fetches metadata with `yt-dlp`, lists available qualities, and downloads the selected format. FFmpeg is used to merge video and audio and to extract MP3.
+YouTube / X Downloader is a terminal-style desktop application built with Python and Tkinter for retrieving YouTube video information and X (Twitter) posts and saving video or audio. It validates the URL, fetches metadata with `yt-dlp`, lists available qualities, and downloads the selected format. FFmpeg is used to merge video and audio and to extract MP3.
 
 ### Features
 
 - strict YouTube URL validation (`youtube.com`, `youtu.be`, `m.youtube.com`, `music.youtube.com`, Shorts, embed, live);
-- video title, channel, duration, and available quality detection;
+- X/Twitter URL validation (`x.com`, `twitter.com`, post links, including `/video/1`);
+- video and GIF downloads from X posts; photos from X are not downloaded;
+- video title, channel/author, duration, and available quality detection;
 - quality selection from 144P up to 4K, plus `BEST_QUALITY` and `AUDIO_ONLY_MP3`;
 - destination folder selection;
 - progress and speed display with cancellation;
@@ -168,7 +174,7 @@ YouTube Downloader is a terminal-style desktop application built with Python and
 - Windows 10/11 to launch through `RD.vbs` (`downloader.py` itself runs on any OS with Python and Tkinter);
 - Python 3.10+ with Tkinter (included by default in the python.org installer);
 - for `RD.vbs`: `pythonw.exe` must be available in `PATH`;
-- internet access for automatic dependency version checks on PyPI and for downloading FFmpeg (~120 MB);
+- internet access for fetching metadata and downloading from YouTube/X, automatic dependency version checks on PyPI, and downloading FFmpeg (~120 MB);
 - FFmpeg is optional for basic single-stream downloads, but required to merge video and audio at maximum quality and for `AUDIO_ONLY_MP3`.
 
 ### Installation and launch
@@ -191,11 +197,13 @@ Notes for `RD.vbs`:
 
 ### Usage
 
-1. Paste a YouTube video URL into `URL_INPUT`.
-2. Click `[ GET_INFO ]` to fetch the title, channel, duration, and available qualities.
+1. Paste a YouTube video URL or an X (Twitter) post URL into `URL_INPUT (YouTube / X)`.
+2. Click `[ GET_INFO ]` to fetch the title, channel/author, duration, and available qualities.
 3. Choose a quality and, optionally, a destination folder.
 4. Click `[ START_DL ]` to start downloading; `[ ABORT ]` cancels the current download.
 5. `[SETTINGS]` opens the API key, default quality, FFmpeg search, and dependency update settings.
+
+For X, public posts with video and GIF are supported. Protected, NSFW, and deleted posts may require authentication and can be unavailable; photos from X are not downloaded.
 
 ### Configuration
 
@@ -253,7 +261,7 @@ The output is `dist/Downloader.exe`. If an `ffmpeg/bin/` folder containing `ffmp
 | File | Purpose |
 |---|---|
 | `downloader.py` | Main app: Tkinter UI, `yt-dlp` downloads, FFmpeg handling |
-| `url_utils.py` | YouTube URL validation and normalization |
+| `url_utils.py` | YouTube and X (Twitter) URL validation and normalization |
 | `dependency_utils.py` | PyPI version checks and pip dependency updates |
 | `ffmpeg_utils.py` | FFmpeg discovery, download, SHA-256 verification, extraction, and launch check |
 | `ffmpeg_auto.py` | Standalone FFmpeg search and installation script |
@@ -274,4 +282,4 @@ The output is `dist/Downloader.exe`. If an `ffmpeg/bin/` folder containing `ffmp
 
 ### Legal note
 
-Only use the application to save content you are authorized to download. Follow YouTube's Terms of Service, copyright rules, and applicable laws.
+Only use the application to save content you are authorized to download. Follow YouTube's and X (Twitter)'s Terms of Service, copyright rules, and applicable laws.

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
 """
-YOUTUBE_DOWNLOADER_TERMINAL_V1.0
+YOUTUBE/X_DOWNLOADER_TERMINAL_V1.0
 Amber CRT Terminal UI on Tkinter with explicit Start/Path/End animation model.
-Integrates real yt_dlp backend, ffmpeg merge, url_utils normalization.
+Integrates real yt_dlp backend for YouTube and X (Twitter), ffmpeg merge,
+and url_utils normalization.
 """
 
 from __future__ import annotations
@@ -32,7 +33,7 @@ from ffmpeg_utils import (
     download_and_install_ffmpeg,
     find_ffmpeg as _find_ffmpeg,
 )
-from url_utils import normalize_youtube_url
+from url_utils import normalize_media_url
 
 
 # ============================================================
@@ -117,6 +118,83 @@ def build_format_selector(quality: str, has_ffmpeg: bool) -> str:
             f"best[height<={height}]/best"
         )
     return f"best[height<={height}]/best"
+
+
+def _info_entries(info: dict) -> list[dict]:
+    """Return playlist entries, or the single info dict as one entry."""
+    entries = info.get("entries")
+    if isinstance(entries, dict):
+        return [entries]
+    if entries:
+        found = [entry for entry in entries if isinstance(entry, dict)]
+        if found:
+            return found
+    return [info]
+
+
+def _format_duration(duration: Any) -> str:
+    """Format seconds as HH:MM:SS, including float durations from X."""
+    try:
+        raw_seconds = float(duration)
+        if not raw_seconds > 0:
+            return "N/A"
+        seconds = int(raw_seconds + 0.5)
+    except (TypeError, ValueError, OverflowError):
+        return "N/A"
+    if seconds <= 0:
+        return "N/A"
+    return str(timedelta(seconds=seconds))
+
+
+def _display_text(value: Any, limit: int = 100) -> str:
+    """Collapse whitespace and trim long titles for the terminal UI."""
+    text = " ".join(str(value or "").split())
+    if not text:
+        return "UNKNOWN"
+    if len(text) > limit:
+        text = text[: max(1, limit - 1)].rstrip() + "…"
+    return text
+
+
+def _friendly_error(exc: Exception) -> str:
+    """Map common X (Twitter) extractor errors to short Russian messages."""
+    message = str(exc)
+    lower = message.lower()
+    if "no video could be found in this tweet" in lower:
+        return "В публикации X нет видео (поддерживаются видео и GIF)."
+    if "nsfw tweet requires authentication" in lower:
+        return "Публикация X помечена как NSFW и требует авторизации."
+    if (
+        "protected tweet" in lower
+        or "not authorized to view this protected tweet" in lower
+    ):
+        return "Публикация X защищена и требует авторизации."
+    if "unable to download json metadata" in lower and "twitter" in lower:
+        return "Не удалось получить данные X. Проверьте интернет и повторите попытку."
+    return message[:80] or "UNKNOWN_ERROR"
+
+
+def _find_downloaded_file(
+    ydl: Any, entry: dict, is_audio_only: bool
+) -> Optional[str]:
+    """Resolve the final file path after yt-dlp post-processing."""
+    try:
+        base = ydl.prepare_filename(entry)
+    except Exception:
+        return None
+    if not base:
+        return None
+
+    stem = os.path.splitext(base)[0]
+    if is_audio_only:
+        candidates = [".mp3", ".m4a", ".opus", ".ogg", ".wav", ".aac", ".webm"]
+    else:
+        candidates = [".mp4", ".mkv", ".webm", ".m4a", ".mov", ".m4v", ".ts"]
+    for ext in candidates:
+        path = stem + ext
+        if os.path.isfile(path):
+            return path
+    return None
 
 
 # ============================================================
@@ -520,7 +598,7 @@ class DownloadWorker:
     def _run_get_info(self, url: str) -> None:
         try:
             self.ui_queue.put(("status", "FETCHING_METADATA...", "FETCHING"))
-            url = normalize_youtube_url(url)
+            url = normalize_media_url(url)
 
             import yt_dlp  # type: ignore
 
@@ -533,31 +611,49 @@ class DownloadWorker:
                 self.ui_queue.put(("info_aborted", None))
                 return
 
-            title = info.get("title", "UNKNOWN")
-            duration = info.get("duration", 0)
-            uploader = info.get("uploader", "UNKNOWN")
+            entries = _info_entries(info)
+            title = info.get("title") or next(
+                (entry.get("title") for entry in entries if entry.get("title")),
+                "UNKNOWN",
+            )
+            uploader = info.get("uploader") or next(
+                (entry.get("uploader") for entry in entries if entry.get("uploader")),
+                "UNKNOWN",
+            )
+            duration = info.get("duration")
+            if not isinstance(duration, (int, float)) or duration <= 0:
+                durations = [
+                    entry.get("duration")
+                    for entry in entries
+                    if isinstance(entry.get("duration"), (int, float))
+                ]
+                duration = sum(durations) if durations else 0
 
-            # Get available qualities
+            # Get available qualities from all entries (X threads may be playlists)
             qualities = set()
-            for f in info.get("formats", []):
-                height = f.get("height")
-                if height and f.get("vcodec") != "none":
-                    if height <= 144:
-                        qualities.add("144P")
-                    elif height <= 240:
-                        qualities.add("240P")
-                    elif height <= 360:
-                        qualities.add("360P")
-                    elif height <= 480:
-                        qualities.add("480P")
-                    elif height <= 720:
-                        qualities.add("720P")
-                    elif height <= 1080:
-                        qualities.add("1080P")
-                    elif height <= 1440:
-                        qualities.add("1440P_2K")
-                    elif height <= 2160:
-                        qualities.add("2160P_4K")
+            for entry in entries:
+                for f in entry.get("formats") or []:
+                    try:
+                        height = int(f.get("height"))
+                    except (TypeError, ValueError):
+                        continue
+                    if height and f.get("vcodec") != "none":
+                        if height <= 144:
+                            qualities.add("144P")
+                        elif height <= 240:
+                            qualities.add("240P")
+                        elif height <= 360:
+                            qualities.add("360P")
+                        elif height <= 480:
+                            qualities.add("480P")
+                        elif height <= 720:
+                            qualities.add("720P")
+                        elif height <= 1080:
+                            qualities.add("1080P")
+                        elif height <= 1440:
+                            qualities.add("1440P_2K")
+                        elif height <= 2160:
+                            qualities.add("2160P_4K")
 
             quality_order = [
                 "144P", "240P", "360P", "480P", "720P", "1080P",
@@ -567,24 +663,22 @@ class DownloadWorker:
             available.append("BEST_QUALITY")
             available.append("AUDIO_ONLY_MP3")
 
-            duration_str = str(timedelta(seconds=duration)) if duration else "N/A"
-
             self.ui_queue.put(
                 ("info_done", {
                     "title": title,
-                    "duration": duration_str,
+                    "duration": _format_duration(duration),
                     "uploader": uploader,
                     "qualities": available,
                     "url": url,
                 })
             )
         except Exception as exc:
-            self.ui_queue.put(("error", str(exc)[:80]))
+            self.ui_queue.put(("error", _friendly_error(exc)))
 
     # ---------- DOWNLOAD ----------
     def _run_download(self, url: str, quality: str, save_path: str) -> None:
         try:
-            url = normalize_youtube_url(url)
+            url = normalize_media_url(url)
             save_path = os.path.abspath(os.path.expanduser(save_path))
             os.makedirs(save_path, exist_ok=True)
 
@@ -648,35 +742,37 @@ class DownloadWorker:
 
             with yt_dlp.YoutubeDL(ydl_opts) as ydl:
                 info = ydl.extract_info(url, download=False)
-                title = info.get("title", "VIDEO")
-                self.ui_queue.put(("info_msg", f"TARGET: {title}"))
+                entries = _info_entries(info)
+                title = info.get("title") or next(
+                    (entry.get("title") for entry in entries if entry.get("title")),
+                    "VIDEO",
+                )
+                self.ui_queue.put(
+                    ("info_msg", f"TARGET: {_display_text(title)}")
+                )
 
                 ydl.download([url])
 
-                filename = ydl.prepare_filename(info)
-                if is_audio_only:
-                    filename = os.path.splitext(filename)[0] + ".mp3"
-                else:
-                    filename = os.path.splitext(filename)[0] + ".mp4"
+                files = []
+                for entry in entries:
+                    path = _find_downloaded_file(ydl, entry, is_audio_only)
+                    if path:
+                        files.append(path)
 
-                if not os.path.exists(filename):
-                    base = os.path.splitext(filename)[0]
-                    for ext in [".mp4", ".mkv", ".webm", ".m4a"]:
-                        test_file = base + ext
-                        if os.path.exists(test_file):
-                            filename = test_file
-                            break
+                if not files:
+                    try:
+                        fallback = ydl.prepare_filename(info)
+                    except Exception:
+                        fallback = os.path.join(save_path, "output")
+                    raise FileNotFoundError(f"FILE_NOT_FOUND: {fallback}")
 
-                if not os.path.isfile(filename):
-                    raise FileNotFoundError(f"FILE_NOT_FOUND: {filename}")
-
-                self.ui_queue.put(("download_done", filename, title))
+                self.ui_queue.put(("download_done", files[0], title))
 
         except Exception as exc:
             if self.abort_event.is_set() or "ABORTED_BY_USER" in str(exc):
                 self.ui_queue.put(("download_aborted", None))
             else:
-                self.ui_queue.put(("error", str(exc)[:80]))
+                self.ui_queue.put(("error", _friendly_error(exc)))
 
 
 # ============================================================
@@ -936,7 +1032,7 @@ class SettingsWindow(tk.Toplevel):
 class YouTubeDownloaderApp:
     def __init__(self, root: tk.Tk):
         self.root = root
-        self.root.title("YOUTUBE_DOWNLOADER_TERMINAL_V1.0")
+        self.root.title("YOUTUBE/X_DOWNLOADER_TERMINAL_V1.0")
         self.root.geometry("860x500")
         self.root.minsize(720, 470)
         self.root.configure(bg=COLORS["bg"])
@@ -1013,7 +1109,7 @@ class YouTubeDownloaderApp:
 
         tk.Label(
             bar,
-            text="> YOUTUBE_DOWNLOADER_TERMINAL_V1.0",
+            text="> YOUTUBE/X_DOWNLOADER_TERMINAL_V1.0",
             bg=COLORS["bg"],
             fg=COLORS["amber"],
             font=FONT_HEADER,
@@ -1100,7 +1196,7 @@ class YouTubeDownloaderApp:
 
         tk.Label(
             panel.body,
-            text="URL_INPUT:",
+            text="URL_INPUT (YouTube / X):",
             bg=COLORS["panel"],
             fg=COLORS["amber"],
             font=FONT_MONO_BOLD,
@@ -1476,7 +1572,7 @@ class YouTubeDownloaderApp:
 
         # Validate URL format first
         try:
-            normalize_youtube_url(url)
+            normalize_media_url(url)
         except ValueError as exc:
             self._set_status(f"URL_INVALID: {exc}", "ERROR", COLORS["red"])
             self._flash_status_dot(COLORS["red"])
@@ -1508,7 +1604,7 @@ class YouTubeDownloaderApp:
 
         # Validate URL format first
         try:
-            normalize_youtube_url(url)
+            normalize_media_url(url)
         except ValueError as exc:
             self._set_status(f"URL_INVALID: {exc}", "ERROR", COLORS["red"])
             self._flash_status_dot(COLORS["red"])
@@ -1606,9 +1702,9 @@ class YouTubeDownloaderApp:
             self.btn_info.configure(state="normal")
             self._current_info_url = data.get("url")
 
-            title = data.get("title", "UNKNOWN")
+            title = _display_text(data.get("title", "UNKNOWN"), 100)
             duration = data.get("duration", "N/A")
-            uploader = data.get("uploader", "UNKNOWN")
+            uploader = _display_text(data.get("uploader", "UNKNOWN"), 60)
             qualities = data.get("qualities", QUALITY_VALUES)
 
             self.quality_cb.configure(values=qualities)
