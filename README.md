@@ -18,7 +18,7 @@ YouTube Downloader — настольное приложение на Python/Tki
 - выбор папки для сохранения;
 - отображение прогресса и скорости загрузки, кнопка отмены;
 - окно настроек с возможностью сохранить YouTube API-ключ и качество по умолчанию;
-- автоматический поиск FFmpeg при запуске и повторный поиск из настроек;
+- автоматический поиск FFmpeg при запуске, повторный поиск и установка из настроек;
 - автоматическая проверка версий Python-зависимостей при каждом запуске;
 - баннер с предложением обновить устаревшие или отсутствующие пакеты;
 - обновление всех зависимостей через pip из баннера или настроек;
@@ -31,7 +31,7 @@ YouTube Downloader — настольное приложение на Python/Tki
 - Windows 10/11 для запуска через `RD.vbs` (сам `downloader.py` можно запускать на любой ОС с Python и Tkinter);
 - Python 3.10+ с Tkinter (в установщике с python.org входит по умолчанию);
 - для `RD.vbs`: `pythonw.exe` должен быть доступен в `PATH`;
-- интернет для автоматической проверки версий зависимостей на PyPI;
+- интернет для автоматической проверки версий зависимостей на PyPI и загрузки FFmpeg (~120 МБ);
 - FFmpeg — необязателен для обычной загрузки одним потоком, но нужен для объединения видео и аудио в максимальном качестве и для `AUDIO_ONLY_MP3`.
 
 ### Установка и запуск
@@ -78,13 +78,23 @@ python downloader.py
 
 Приложение ищет `ffmpeg.exe` в следующих местах:
 
-1. `ffmpeg/bin/ffmpeg.exe` рядом со скриптом или exe;
-2. `ffmpeg.exe` рядом со скриптом или exe;
-3. в системном `PATH`.
+1. встроенный `ffmpeg/bin/ffmpeg.exe` или `ffmpeg.exe` в EXE-сборке (`_MEIPASS`);
+2. `ffmpeg/bin/ffmpeg.exe` рядом со скриптом или exe;
+3. `ffmpeg.exe` рядом со скриптом или exe;
+4. в системном `PATH`;
+5. в типичных местах установки на Windows: WinGet Links, `%LOCALAPPDATA%\Programs\ffmpeg`, `%ProgramFiles%\ffmpeg`, Chocolatey, Scoop, `C:\ffmpeg\bin`.
 
 Без FFmpeg можно скачать один поток (обычно до 720p/1080p в зависимости от видео), но объединение видео+аудио и извлечение MP3 работать не будут.
 
-В настройках отображается найденный путь к FFmpeg; кнопка `[ AUTO_SEARCH_FFMPEG ]` повторяет поиск без перезапуска приложения.
+Если FFmpeg не найден:
+
+- при запуске загрузки в `AUDIO_ONLY_MP3` приложение предложит скачать FFmpeg автоматически; после успешной установки загрузка продолжится сама;
+- кнопка `[ AUTO_SEARCH_FFMPEG ]` в настройках повторяет поиск и тоже предлагает автоматическую загрузку;
+- можно запустить `AUTO_FFMPEG.bat` (или `python ffmpeg_auto.py`) вручную — скрипт ищет FFmpeg, а при отсутствии скачивает и устанавливает его.
+
+Автоматическая установка работает в Windows: скачивается портативная сборка с gyan.dev (около 120 МБ; резервный источник — BtbN FFmpeg-Builds на GitHub), проверяется SHA-256 (если доступен), из архива извлекаются только `ffmpeg.exe` и `ffprobe.exe` в `ffmpeg/bin/` рядом со скриптом или exe, затем выполняется проверка `ffmpeg -version`. Папка `ffmpeg/bin/` исключена из Git. Для установки нужны интернет и права на запись в папку проекта.
+
+В настройках отображается найденный путь к FFmpeg или ход загрузки.
 
 ### Обновление зависимостей
 
@@ -108,6 +118,9 @@ python -m PyInstaller --clean --noconfirm Downloader.spec
 | `downloader.py` | Основное приложение: интерфейс Tkinter, загрузка через `yt-dlp`, работа с FFmpeg |
 | `url_utils.py` | Проверка и нормализация ссылок YouTube |
 | `dependency_utils.py` | Проверка версий на PyPI и обновление зависимостей через pip |
+| `ffmpeg_utils.py` | Поиск FFmpeg, загрузка, проверка SHA-256, распаковка и проверка запуска |
+| `ffmpeg_auto.py` | Автономный скрипт поиска и установки FFmpeg |
+| `AUTO_FFMPEG.bat` | Windows-лаунчер для `ffmpeg_auto.py` |
 | `config.json` | Пользовательские настройки (портативные значения по умолчанию) |
 | `requirements.txt` | Зависимости Python |
 | `RD.vbs` | Скрытый запуск приложения на Windows |
@@ -142,7 +155,7 @@ YouTube Downloader is a terminal-style desktop application built with Python and
 - destination folder selection;
 - progress and speed display with cancellation;
 - settings window for the YouTube API key and default quality;
-- automatic FFmpeg search at startup and a re-scan button in settings;
+- automatic FFmpeg search at startup, re-scan, and installation from settings;
 - automatic Python dependency version checks on every launch;
 - update banner for outdated or missing packages;
 - one-click dependency update through pip from the banner or settings;
@@ -155,7 +168,7 @@ YouTube Downloader is a terminal-style desktop application built with Python and
 - Windows 10/11 to launch through `RD.vbs` (`downloader.py` itself runs on any OS with Python and Tkinter);
 - Python 3.10+ with Tkinter (included by default in the python.org installer);
 - for `RD.vbs`: `pythonw.exe` must be available in `PATH`;
-- internet access for automatic dependency version checks on PyPI;
+- internet access for automatic dependency version checks on PyPI and for downloading FFmpeg (~120 MB);
 - FFmpeg is optional for basic single-stream downloads, but required to merge video and audio at maximum quality and for `AUDIO_ONLY_MP3`.
 
 ### Installation and launch
@@ -202,13 +215,23 @@ An absolute path in `download_path` only works on your own machine. Choosing a f
 
 The app looks for `ffmpeg.exe` in:
 
-1. `ffmpeg/bin/ffmpeg.exe` next to the script or executable;
-2. `ffmpeg.exe` next to the script or executable;
-3. the system `PATH`.
+1. the bundled `ffmpeg/bin/ffmpeg.exe` or `ffmpeg.exe` inside the EXE build (`_MEIPASS`);
+2. `ffmpeg/bin/ffmpeg.exe` next to the script or executable;
+3. `ffmpeg.exe` next to the script or executable;
+4. the system `PATH`;
+5. common Windows installation locations: WinGet Links, `%LOCALAPPDATA%\Programs\ffmpeg`, `%ProgramFiles%\ffmpeg`, Chocolatey, Scoop, `C:\ffmpeg\bin`.
 
 Without FFmpeg, single-stream downloads still work (usually up to 720p/1080p depending on the video), but merging video+audio and MP3 extraction will not.
 
-Settings show the detected FFmpeg path; `[ AUTO_SEARCH_FFMPEG ]` re-runs the search without restarting the app.
+If FFmpeg is missing:
+
+- when starting an `AUDIO_ONLY_MP3` download, the app offers to download FFmpeg automatically; after a successful install the download continues by itself;
+- the `[ AUTO_SEARCH_FFMPEG ]` button in settings re-runs the search and also offers the automatic download;
+- you can run `AUTO_FFMPEG.bat` (or `python ffmpeg_auto.py`) manually — the script searches for FFmpeg and downloads/installs it when missing.
+
+Automatic installation is supported on Windows: it downloads a portable build from gyan.dev (about 120 MB; fallback source is BtbN FFmpeg-Builds on GitHub), verifies SHA-256 when available, extracts only `ffmpeg.exe` and `ffprobe.exe` into `ffmpeg/bin/` next to the script or executable, and then checks `ffmpeg -version`. The `ffmpeg/bin/` folder is ignored by Git. Installation requires internet access and write permission to the project folder.
+
+Settings show the detected FFmpeg path or download progress.
 
 ### Dependency updates
 
@@ -232,6 +255,9 @@ The output is `dist/Downloader.exe`. If an `ffmpeg/bin/` folder containing `ffmp
 | `downloader.py` | Main app: Tkinter UI, `yt-dlp` downloads, FFmpeg handling |
 | `url_utils.py` | YouTube URL validation and normalization |
 | `dependency_utils.py` | PyPI version checks and pip dependency updates |
+| `ffmpeg_utils.py` | FFmpeg discovery, download, SHA-256 verification, extraction, and launch check |
+| `ffmpeg_auto.py` | Standalone FFmpeg search and installation script |
+| `AUTO_FFMPEG.bat` | Windows launcher for `ffmpeg_auto.py` |
 | `config.json` | User settings (portable defaults) |
 | `requirements.txt` | Python dependencies |
 | `RD.vbs` | Hidden Windows launcher |

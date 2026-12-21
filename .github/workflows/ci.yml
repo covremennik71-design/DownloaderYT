@@ -34,3 +34,60 @@ jobs:
           assert not is_newer_version("1.0.0", "1.0.0")
           print("dependency_utils OK")
           PY
+      - name: Smoke-test FFmpeg helpers
+        run: |
+          python - <<'PY'
+          import os
+          import tempfile
+          import zipfile
+          from unittest import mock
+
+          from ffmpeg_utils import _extract_ffmpeg, _fetch_expected_sha256, find_ffmpeg
+
+          class FakeResponse:
+              def __init__(self, data):
+                  self.data = data
+
+              def read(self, n=-1):
+                  return self.data
+
+              def __enter__(self):
+                  return self
+
+              def __exit__(self, *args):
+                  return False
+
+          with mock.patch(
+              "urllib.request.urlopen",
+              return_value=FakeResponse(b"a" * 64 + b" *target.zip\n"),
+          ):
+              assert (
+                  _fetch_expected_sha256(
+                      "https://example.invalid/checksums.sha256", "target.zip", 5
+                  )
+                  == "a" * 64
+              )
+
+          with tempfile.TemporaryDirectory() as tmp:
+              bin_dir = os.path.join(tmp, "ffmpeg", "bin")
+              os.makedirs(bin_dir)
+              exe_name = "ffmpeg.exe" if os.name == "nt" else "ffmpeg"
+              exe_path = os.path.join(bin_dir, exe_name)
+              with open(exe_path, "wb") as fh:
+                  fh.write(b"stub")
+              assert find_ffmpeg(tmp) == exe_path
+
+              archive = os.path.join(tmp, "ffmpeg.zip")
+              with zipfile.ZipFile(archive, "w") as zf:
+                  zf.writestr("ffmpeg-build/bin/ffmpeg.exe", b"ffmpeg-binary")
+                  zf.writestr("ffmpeg-build/bin/ffprobe.exe", b"ffprobe-binary")
+                  zf.writestr("ffmpeg-build/README.txt", b"readme")
+              out_dir = os.path.join(tmp, "out")
+              extracted = _extract_ffmpeg(archive, out_dir)
+              assert extracted == os.path.join(out_dir, "ffmpeg.exe")
+              with open(extracted, "rb") as fh:
+                  assert fh.read() == b"ffmpeg-binary"
+              with open(os.path.join(out_dir, "ffprobe.exe"), "rb") as fh:
+                  assert fh.read() == b"ffprobe-binary"
+          print("ffmpeg_utils OK")
+          PY

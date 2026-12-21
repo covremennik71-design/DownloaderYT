@@ -11,7 +11,6 @@ from __future__ import annotations
 import json
 import os
 import queue
-import shutil
 import sys
 import threading
 import tkinter as tk
@@ -27,6 +26,11 @@ from dependency_utils import (
     load_requirement_names,
     summarize_updates,
     update_packages,
+)
+from ffmpeg_utils import (
+    FFMPEG_DOWNLOAD_SIZE_MB,
+    download_and_install_ffmpeg,
+    find_ffmpeg as _find_ffmpeg,
 )
 from url_utils import normalize_youtube_url
 
@@ -50,30 +54,8 @@ DOWNLOADS_DIR = os.path.join(BASE_DIR, "downloads")
 # 1. FFMPEG SEARCH
 # ============================================================
 def find_ffmpeg() -> Optional[str]:
-    """Search ffmpeg in multiple locations."""
-    if getattr(sys, "frozen", False):
-        meipass = getattr(sys, "_MEIPASS", None)
-        if meipass:
-            for path in [
-                os.path.join(meipass, "ffmpeg", "bin", "ffmpeg.exe"),
-                os.path.join(meipass, "ffmpeg.exe"),
-            ]:
-                if os.path.exists(path):
-                    return path
-
-    local_paths = [
-        os.path.join(BASE_DIR, "ffmpeg", "bin", "ffmpeg.exe"),
-        os.path.join(BASE_DIR, "ffmpeg.exe"),
-    ]
-    for path in local_paths:
-        if os.path.exists(path):
-            return path
-
-    ffmpeg_in_path = shutil.which("ffmpeg")
-    if ffmpeg_in_path:
-        return ffmpeg_in_path
-
-    return None
+    """Search ffmpeg in bundled, local, PATH, and common locations."""
+    return _find_ffmpeg(BASE_DIR)
 
 
 FFMPEG_PATH = find_ffmpeg()
@@ -614,7 +596,8 @@ class DownloadWorker:
             is_audio_only = quality == "AUDIO_ONLY_MP3"
             if is_audio_only and not has_ffmpeg:
                 raise RuntimeError(
-                    "FFmpeg не найден: извлечение MP3 недоступно."
+                    "FFmpeg не найден: извлечение MP3 недоступно. "
+                    "Запустите AUTO_FFMPEG.bat или установите FFmpeg."
                 )
 
             format_str = build_format_selector(quality, has_ffmpeg)
@@ -725,12 +708,8 @@ class SettingsWindow(tk.Toplevel):
         self.quality_var = tk.StringVar(
             value=str(self.config.get("default_quality", "1080P"))
         )
-        ffmpeg_path = find_ffmpeg()
-        self._ffmpeg_found = ffmpeg_path is not None
-        self.ffmpeg_var = tk.StringVar(
-            value=ffmpeg_path
-            or "NOT FOUND: установите FFmpeg или добавьте его в PATH"
-        )
+        ffmpeg_text, self._ffmpeg_color = self.app.get_ffmpeg_display()
+        self.ffmpeg_var = tk.StringVar(value=ffmpeg_text)
         self.deps_var = tk.StringVar(
             value=self.app.get_dependency_summary()
         )
@@ -825,7 +804,7 @@ class SettingsWindow(tk.Toplevel):
             diag,
             textvariable=self.ffmpeg_var,
             bg=COLORS["panel"],
-            fg=COLORS["green"] if self._ffmpeg_found else COLORS["red"],
+            fg=COLORS[self._ffmpeg_color],
             font=FONT_MONO_SM,
             justify="left",
             anchor="w",
@@ -894,14 +873,16 @@ class SettingsWindow(tk.Toplevel):
         self.api_entry.configure(show="" if self.show_key_var.get() else "•")
 
     def _search_ffmpeg(self) -> None:
-        path = find_ffmpeg()
-        self._ffmpeg_found = path is not None
-        self.ffmpeg_var.set(
-            path or "NOT FOUND: установите FFmpeg или добавьте его в PATH"
-        )
-        self.ffmpeg_lbl.configure(
-            fg=COLORS["green"] if path else COLORS["red"]
-        )
+        self.app.search_ffmpeg(manual=True)
+        self.refresh_diagnostics()
+
+    def refresh_ffmpeg(self) -> None:
+        try:
+            text, color = self.app.get_ffmpeg_display()
+            self.ffmpeg_var.set(text)
+            self.ffmpeg_lbl.configure(fg=COLORS[color])
+        except tk.TclError:
+            pass
 
     def _check_updates(self) -> None:
         self.app.check_dependencies(manual=True)
@@ -912,6 +893,7 @@ class SettingsWindow(tk.Toplevel):
         self.refresh_diagnostics()
 
     def refresh_diagnostics(self) -> None:
+        self.refresh_ffmpeg()
         try:
             self.deps_var.set(self.app.get_dependency_summary())
         except tk.TclError:
@@ -980,6 +962,14 @@ class YouTubeDownloaderApp:
         self._dependency_error: Optional[str] = None
         self._dependency_updated = False
         self._auto_check_job: Optional[str] = None
+
+        self.ffmpeg_install_running = False
+        self._ffmpeg_progress_text = ""
+        self._ffmpeg_error: Optional[str] = None
+        self._ffmpeg_install_percent = -1
+        self._pending_download_after_ffmpeg: Optional[
+            tuple[str, str, str]
+        ] = None
 
         self._build_vars()
         self._build_header()
@@ -1472,6 +1462,11 @@ class YouTubeDownloaderApp:
                 "DEPENDENCY_UPDATE_IN_PROGRESS", "WAIT", COLORS["amber"]
             )
             return
+        if self.ffmpeg_install_running:
+            self._set_status(
+                "FFMPEG_INSTALL_IN_PROGRESS", "WAIT", COLORS["amber"]
+            )
+            return
         if self.is_downloading or self.is_fetching:
             return
         url = self.url_var.get().strip()
@@ -1499,6 +1494,11 @@ class YouTubeDownloaderApp:
                 "DEPENDENCY_UPDATE_IN_PROGRESS", "WAIT", COLORS["amber"]
             )
             return
+        if self.ffmpeg_install_running:
+            self._set_status(
+                "FFMPEG_INSTALL_IN_PROGRESS", "WAIT", COLORS["amber"]
+            )
+            return
         if self.is_downloading or self.is_fetching:
             return
         url = self.url_var.get().strip()
@@ -1514,6 +1514,46 @@ class YouTubeDownloaderApp:
             self._flash_status_dot(COLORS["red"])
             return
 
+        quality = self.quality_var.get()
+        save_path = self.path_var.get()
+        if quality == "AUDIO_ONLY_MP3" and find_ffmpeg() is None:
+            self._ffmpeg_error = None
+            if os.name != "nt":
+                self._set_status("FFMPEG_NOT_FOUND", "ERROR", COLORS["red"])
+                self._flash_status_dot(COLORS["red"])
+                messagebox.showwarning(
+                    "FFmpeg",
+                    "FFmpeg не найден: извлечение MP3 недоступно.\n"
+                    "Установите FFmpeg через пакетный менеджер системы.",
+                    parent=self.root,
+                )
+                return
+            if messagebox.askyesno(
+                "FFmpeg",
+                "FFmpeg не найден.\n"
+                "Для извлечения MP3 нужен FFmpeg.\n"
+                f"Скачать автоматически (~{FFMPEG_DOWNLOAD_SIZE_MB} МБ)?",
+                parent=self.root,
+            ):
+                self.start_ffmpeg_install(
+                    pending_download=(url, quality, save_path)
+                )
+            else:
+                self._set_status("FFMPEG_NOT_FOUND", "ERROR", COLORS["red"])
+                self._flash_status_dot(COLORS["red"])
+                messagebox.showwarning(
+                    "FFmpeg",
+                    "FFmpeg не найден: извлечение MP3 недоступно.\n"
+                    "Запустите AUTO_FFMPEG.bat или установите FFmpeg вручную.",
+                    parent=self.root,
+                )
+            return
+
+        self._begin_download(url, quality, save_path)
+
+    def _begin_download(
+        self, url: str, quality: str, save_path: str
+    ) -> None:
         self.is_downloading = True
         self.abort_event.clear()
 
@@ -1528,11 +1568,7 @@ class YouTubeDownloaderApp:
         self.progress_lbl.configure(text="0%")
         self._show_progress()
 
-        self.worker.start_download(
-            url,
-            self.quality_var.get(),
-            self.path_var.get(),
-        )
+        self.worker.start_download(url, quality, save_path)
 
     def on_abort(self) -> None:
         if not self.is_downloading and not self.is_fetching:
@@ -1683,6 +1719,52 @@ class YouTubeDownloaderApp:
             else:
                 messagebox.showerror("Dependencies", message)
 
+        elif kind == "ffmpeg_install_progress":
+            stage = str(item[1]) if len(item) > 1 else ""
+            done = int(item[2]) if len(item) > 2 else 0
+            total = int(item[3]) if len(item) > 3 else 0
+            self._handle_ffmpeg_progress(stage, done, total)
+
+        elif kind == "ffmpeg_install_done":
+            success = bool(item[1]) if len(item) > 1 else False
+            message = str(item[2]) if len(item) > 2 else ""
+            pending = self._pending_download_after_ffmpeg
+            self._pending_download_after_ffmpeg = None
+            self.ffmpeg_install_running = False
+            self._ffmpeg_progress_text = ""
+            if success:
+                self._ffmpeg_error = None
+            else:
+                self._ffmpeg_error = message
+            self._refresh_settings_diagnostics()
+
+            if success:
+                self._set_status("FFMPEG_READY", "READY", COLORS["green"])
+                self._flash_status_dot(COLORS["green"])
+                if pending is not None:
+                    url, quality, save_path = pending
+                    self._begin_download(url, quality, save_path)
+                else:
+                    self.btn_info.configure(state="normal")
+                    self.btn_start.configure(state="normal")
+                    self.btn_abort.configure(state="disabled")
+                    self._hide_progress()
+                    messagebox.showinfo(
+                        "FFmpeg", message, parent=self._dialog_parent()
+                    )
+            else:
+                self.btn_info.configure(state="normal")
+                self.btn_start.configure(state="normal")
+                self.btn_abort.configure(state="disabled")
+                self._hide_progress()
+                self._set_status(
+                    "FFMPEG_INSTALL_FAILED", "ERROR", COLORS["red"]
+                )
+                self._flash_status_dot(COLORS["red"])
+                messagebox.showerror(
+                    "FFmpeg", message, parent=self._dialog_parent()
+                )
+
         elif kind == "error":
             self.is_downloading = False
             self.is_fetching = False
@@ -1740,6 +1822,208 @@ class YouTubeDownloaderApp:
         self._set_status("CONFIG_SAVED", "READY", COLORS["green"])
         self._flash_status_dot(COLORS["green"])
 
+    # ---------- FFMPEG ----------
+    def _dialog_parent(self) -> tk.Misc:
+        """Return the active settings window or the main window."""
+        win = self._settings_win
+        if win is not None:
+            try:
+                if win.winfo_exists():
+                    return win
+            except tk.TclError:
+                pass
+        return self.root
+
+    def get_ffmpeg_display(self) -> tuple[str, str]:
+        """Return FFmpeg status text and palette color key for settings."""
+        if self.ffmpeg_install_running:
+            text = self._ffmpeg_progress_text or "Подготовка FFmpeg..."
+            return text, "amber"
+        path = find_ffmpeg()
+        if path:
+            return path, "green"
+        if self._ffmpeg_error:
+            first_line = self._ffmpeg_error.splitlines()[0]
+            return f"NOT FOUND: {first_line[:200]}", "red"
+        return (
+            "NOT FOUND: нажмите AUTO_SEARCH_FFMPEG для поиска и загрузки",
+            "red",
+        )
+
+    def search_ffmpeg(self, manual: bool = True) -> Optional[str]:
+        """Find FFmpeg and offer automatic download when it is missing."""
+        if self.ffmpeg_install_running:
+            if manual:
+                self._set_status(
+                    "FFMPEG_INSTALL_IN_PROGRESS", "WAIT", COLORS["amber"]
+                )
+            return None
+
+        path = find_ffmpeg()
+        if path:
+            self._ffmpeg_error = None
+            if manual:
+                self._set_status("FFMPEG_FOUND", "READY", COLORS["green"])
+                self._flash_status_dot(COLORS["green"])
+            self._refresh_settings_diagnostics()
+            return path
+
+        self._ffmpeg_error = None
+        self._refresh_settings_diagnostics()
+        if not manual:
+            return None
+
+        if os.name != "nt":
+            self._set_status("FFMPEG_NOT_FOUND", "ERROR", COLORS["red"])
+            self._flash_status_dot(COLORS["red"])
+            messagebox.showwarning(
+                "FFmpeg",
+                "FFmpeg не найден.\n"
+                "Автоматическая установка доступна только в Windows.\n"
+                "Установите FFmpeg через пакетный менеджер системы.",
+                parent=self._dialog_parent(),
+            )
+            return None
+
+        if messagebox.askyesno(
+            "FFmpeg",
+            "FFmpeg не найден.\n"
+            f"Скачать автоматически (~{FFMPEG_DOWNLOAD_SIZE_MB} МБ)?\n"
+            "Он нужен для извлечения MP3 и объединения видео.",
+            parent=self._dialog_parent(),
+        ):
+            self.start_ffmpeg_install()
+        else:
+            self._set_status("FFMPEG_NOT_FOUND", "ERROR", COLORS["red"])
+            self._flash_status_dot(COLORS["red"])
+        return None
+
+    def start_ffmpeg_install(
+        self, pending_download: Optional[tuple[str, str, str]] = None
+    ) -> None:
+        if self.ffmpeg_install_running:
+            return
+        if self.dependency_update_running:
+            messagebox.showinfo(
+                "FFmpeg",
+                "Дождитесь завершения обновления зависимостей.",
+                parent=self._dialog_parent(),
+            )
+            return
+        if self.is_downloading or self.is_fetching:
+            messagebox.showinfo(
+                "FFmpeg",
+                "Дождитесь завершения текущей загрузки или получения метаданных.",
+                parent=self._dialog_parent(),
+            )
+            return
+
+        self.ffmpeg_install_running = True
+        self._ffmpeg_error = None
+        self._ffmpeg_progress_text = "Подготовка загрузки FFmpeg..."
+        self._ffmpeg_install_percent = -1
+        self._pending_download_after_ffmpeg = pending_download
+
+        self._set_status(
+            "DOWNLOADING_FFMPEG...", "FFMPEG", COLORS["amber"]
+        )
+        self._flash_status_dot(COLORS["amber"])
+        self.btn_info.configure(state="disabled")
+        self.btn_start.configure(state="disabled")
+        self.btn_abort.configure(state="disabled")
+        self.progress_bar["value"] = 0
+        self.progress_lbl.configure(text="0%")
+        self.progress_status_lbl.configure(text="FFMPEG: подготовка...")
+        self._show_progress()
+        self._refresh_settings_diagnostics()
+
+        threading.Thread(
+            target=self._run_ffmpeg_install,
+            daemon=True,
+        ).start()
+
+    def _run_ffmpeg_install(self) -> None:
+        def progress(stage: str, done: int, total: int) -> None:
+            self.ui_queue.put(
+                ("ffmpeg_install_progress", stage, done, total)
+            )
+
+        try:
+            success, message = download_and_install_ffmpeg(
+                BASE_DIR, progress=progress
+            )
+        except Exception as exc:
+            success, message = False, str(exc)
+        self.ui_queue.put(("ffmpeg_install_done", success, message))
+
+    def _handle_ffmpeg_progress(
+        self, stage: str, done: int, total: int
+    ) -> None:
+        if not self.ffmpeg_install_running:
+            return
+        mb_done = done / (1024 * 1024)
+
+        if stage == "download":
+            if total > 0:
+                percent = min(100, int(done * 100 / total))
+                mb_total = total / (1024 * 1024)
+                text = (
+                    f"Скачивание FFmpeg... {percent}% "
+                    f"({mb_done:.1f} / {mb_total:.1f} МБ)"
+                )
+                if percent != self._ffmpeg_install_percent:
+                    self._ffmpeg_install_percent = percent
+                    self._set_status(
+                        f"DOWNLOADING_FFMPEG... {percent}%",
+                        "FFMPEG",
+                        COLORS["amber"],
+                    )
+                    try:
+                        self.progress_bar["value"] = percent
+                        self.progress_lbl.configure(text=f"{percent}%")
+                        self.progress_status_lbl.configure(
+                            text=f"FFMPEG: {percent}%"
+                        )
+                    except tk.TclError:
+                        pass
+            else:
+                text = f"Скачивание FFmpeg... {mb_done:.1f} МБ"
+                try:
+                    self.progress_status_lbl.configure(
+                        text=f"FFMPEG: {mb_done:.1f} МБ"
+                    )
+                except tk.TclError:
+                    pass
+        elif stage == "extract":
+            text = "Распаковка FFmpeg..."
+            self._set_status(
+                "EXTRACTING_FFMPEG...", "FFMPEG", COLORS["amber"]
+            )
+            try:
+                self.progress_bar["value"] = 100
+                self.progress_lbl.configure(text="100%")
+                self.progress_status_lbl.configure(
+                    text="FFMPEG: распаковка..."
+                )
+            except tk.TclError:
+                pass
+        elif stage == "verify":
+            text = "Проверка FFmpeg..."
+            self._set_status(
+                "CHECKING_FFMPEG...", "FFMPEG", COLORS["amber"]
+            )
+            try:
+                self.progress_status_lbl.configure(
+                    text="FFMPEG: проверка..."
+                )
+            except tk.TclError:
+                pass
+        else:
+            return
+
+        self._ffmpeg_progress_text = text
+        self._refresh_settings_diagnostics()
+
     # ---------- DEPENDENCIES ----------
     def _dependency_packages(self) -> list[str]:
         return load_requirement_names(
@@ -1769,6 +2053,12 @@ class YouTubeDownloaderApp:
             if manual:
                 self._set_status(
                     "DEPENDENCY_CHECK_IN_PROGRESS", "WAIT", COLORS["amber"]
+                )
+            return
+        if self.ffmpeg_install_running:
+            if manual:
+                self._set_status(
+                    "FFMPEG_INSTALL_IN_PROGRESS", "WAIT", COLORS["amber"]
                 )
             return
 
@@ -1803,6 +2093,11 @@ class YouTubeDownloaderApp:
         if self.dependency_check_running:
             self._set_status(
                 "DEPENDENCY_CHECK_IN_PROGRESS", "WAIT", COLORS["amber"]
+            )
+            return
+        if self.ffmpeg_install_running:
+            self._set_status(
+                "FFMPEG_INSTALL_IN_PROGRESS", "WAIT", COLORS["amber"]
             )
             return
         if getattr(sys, "frozen", False):
@@ -1893,6 +2188,12 @@ class YouTubeDownloaderApp:
             if not messagebox.askyesno(
                 "Dependencies",
                 "Обновление зависимостей ещё выполняется. Закрыть приложение?",
+            ):
+                return
+        if self.ffmpeg_install_running:
+            if not messagebox.askyesno(
+                "FFmpeg",
+                "Загрузка FFmpeg ещё выполняется. Закрыть приложение?",
             ):
                 return
         if self._auto_check_job is not None:

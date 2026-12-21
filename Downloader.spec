@@ -24,7 +24,7 @@ for fp in ffmpeg_paths:
         print(f"[SPEC] Found ffmpeg: {fp} -> {target_dir}")
 
 if not ffmpeg_binaries:
-    print("[SPEC] WARNING: ffmpeg.exe not found! Video+Audio merging will not work.")
+    print("[SPEC] WARNING: ffmpeg.exe not found! Video+Audio merging and MP3 extraction will not work.")
     print("[SPEC] Place ffmpeg.exe in: ffmpeg/bin/ffmpeg.exe")
 else:
     print(f"[SPEC] Total ffmpeg binaries: {len(ffmpeg_binaries)}")
@@ -50,6 +50,7 @@ a = Analysis(
         'threading',
         'url_utils',
         'dependency_utils',
+        'ffmpeg_utils',
     ],
     hookspath=[],
     hooksconfig={},
