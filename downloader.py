@@ -21,6 +21,13 @@ from pathlib import Path
 from tkinter import filedialog, messagebox, ttk
 from typing import Any, Callable, Optional, Sequence
 
+from dependency_utils import (
+    DependencyStatus,
+    check_dependencies,
+    load_requirement_names,
+    summarize_updates,
+    update_packages,
+)
 from url_utils import normalize_youtube_url
 
 
@@ -694,17 +701,22 @@ class DownloadWorker:
 # ============================================================
 class SettingsWindow(tk.Toplevel):
     def __init__(
-        self, parent: tk.Misc, config: ConfigManager, on_save: Callable[[], None]
+        self,
+        parent: tk.Misc,
+        config: ConfigManager,
+        on_save: Callable[[], None],
+        app: "YouTubeDownloaderApp",
     ):
         super().__init__(parent)
         self.config = config
         self.on_save = on_save
+        self.app = app
 
         self.title("CONFIGURATION_PANEL")
         self.configure(bg=COLORS["bg"])
         self.resizable(False, False)
         self.transient(parent)
-        self.geometry("540x340")
+        self.geometry("560x640")
 
         self._animator = Animator(self)
 
@@ -712,6 +724,15 @@ class SettingsWindow(tk.Toplevel):
         self.show_key_var = tk.BooleanVar(value=False)
         self.quality_var = tk.StringVar(
             value=str(self.config.get("default_quality", "1080P"))
+        )
+        ffmpeg_path = find_ffmpeg()
+        self._ffmpeg_found = ffmpeg_path is not None
+        self.ffmpeg_var = tk.StringVar(
+            value=ffmpeg_path
+            or "NOT FOUND: установите FFmpeg или добавьте его в PATH"
+        )
+        self.deps_var = tk.StringVar(
+            value=self.app.get_dependency_summary()
         )
 
         self._build()
@@ -730,7 +751,7 @@ class SettingsWindow(tk.Toplevel):
         ).pack(anchor="w")
 
         panel = Panel(self, "SETTINGS")
-        panel.pack(fill="both", expand=True, padx=16, pady=(0, 8))
+        panel.pack(fill="x", padx=16, pady=(0, 8))
 
         body = panel.body
         body.columnconfigure(0, weight=1)
@@ -787,6 +808,76 @@ class SettingsWindow(tk.Toplevel):
         )
         self.quality_cb.grid(row=4, column=0, sticky="ew", pady=(4, 0))
 
+        # DIAGNOSTICS / UPDATES
+        diagnostics = Panel(self, "SYSTEM_DIAGNOSTICS")
+        diagnostics.pack(fill="both", expand=True, padx=16, pady=(0, 8))
+        diag = diagnostics.body
+
+        tk.Label(
+            diag,
+            text="FFMPEG:",
+            bg=COLORS["panel"],
+            fg=COLORS["amber"],
+            font=FONT_MONO_BOLD,
+        ).pack(anchor="w")
+
+        self.ffmpeg_lbl = tk.Label(
+            diag,
+            textvariable=self.ffmpeg_var,
+            bg=COLORS["panel"],
+            fg=COLORS["green"] if self._ffmpeg_found else COLORS["red"],
+            font=FONT_MONO_SM,
+            justify="left",
+            anchor="w",
+            wraplength=500,
+        )
+        self.ffmpeg_lbl.pack(fill="x", pady=(2, 6))
+
+        TerminalButton(
+            diag,
+            text="[ AUTO_SEARCH_FFMPEG ]",
+            command=self._search_ffmpeg,
+            small=True,
+        ).pack(anchor="w", pady=(0, 10))
+
+        tk.Label(
+            diag,
+            text="DEPENDENCIES:",
+            bg=COLORS["panel"],
+            fg=COLORS["amber"],
+            font=FONT_MONO_BOLD,
+        ).pack(anchor="w")
+
+        self.deps_lbl = tk.Label(
+            diag,
+            textvariable=self.deps_var,
+            bg=COLORS["panel"],
+            fg=COLORS["muted"],
+            font=FONT_MONO_SM,
+            justify="left",
+            anchor="w",
+            wraplength=500,
+        )
+        self.deps_lbl.pack(fill="x", pady=(2, 6))
+
+        deps_actions = tk.Frame(diag, bg=COLORS["panel"])
+        deps_actions.pack(fill="x")
+
+        TerminalButton(
+            deps_actions,
+            text="[ CHECK_UPDATES ]",
+            command=self._check_updates,
+            small=True,
+        ).pack(side="left")
+
+        TerminalButton(
+            deps_actions,
+            text="[ UPDATE_ALL ]",
+            command=self._update_dependencies,
+            accent=True,
+            small=True,
+        ).pack(side="left", padx=(8, 0))
+
         # FOOTER
         footer = tk.Frame(self, bg=COLORS["bg"])
         footer.pack(fill="x", padx=16, pady=(0, 14))
@@ -801,6 +892,30 @@ class SettingsWindow(tk.Toplevel):
 
     def _toggle_key(self) -> None:
         self.api_entry.configure(show="" if self.show_key_var.get() else "•")
+
+    def _search_ffmpeg(self) -> None:
+        path = find_ffmpeg()
+        self._ffmpeg_found = path is not None
+        self.ffmpeg_var.set(
+            path or "NOT FOUND: установите FFmpeg или добавьте его в PATH"
+        )
+        self.ffmpeg_lbl.configure(
+            fg=COLORS["green"] if path else COLORS["red"]
+        )
+
+    def _check_updates(self) -> None:
+        self.app.check_dependencies(manual=True)
+        self.refresh_diagnostics()
+
+    def _update_dependencies(self) -> None:
+        self.app.update_dependencies()
+        self.refresh_diagnostics()
+
+    def refresh_diagnostics(self) -> None:
+        try:
+            self.deps_var.set(self.app.get_dependency_summary())
+        except tk.TclError:
+            pass
 
     def _save(self) -> None:
         self.config.set("youtube_api_key", self.api_var.get().strip())
@@ -841,7 +956,7 @@ class YouTubeDownloaderApp:
         self.root = root
         self.root.title("YOUTUBE_DOWNLOADER_TERMINAL_V1.0")
         self.root.geometry("860x500")
-        self.root.minsize(720, 420)
+        self.root.minsize(720, 470)
         self.root.configure(bg=COLORS["bg"])
 
         apply_terminal_style(self.root)
@@ -859,8 +974,16 @@ class YouTubeDownloaderApp:
         self._settings_win: Optional[SettingsWindow] = None
         self._current_info_url: Optional[str] = None
 
+        self.dependency_report: Optional[list[DependencyStatus]] = None
+        self.dependency_check_running = False
+        self.dependency_update_running = False
+        self._dependency_error: Optional[str] = None
+        self._dependency_updated = False
+        self._auto_check_job: Optional[str] = None
+
         self._build_vars()
         self._build_header()
+        self._build_update_banner()
         self._build_input_panel()
         self._build_params_panel()
         self._build_actions()
@@ -878,6 +1001,9 @@ class YouTubeDownloaderApp:
         self._pulse_running = True
         self._start_status_pulse()
         self._poll_queue()
+        self._auto_check_job = self.root.after(
+            300, self._run_startup_dependency_check
+        )
 
     # ---------- VARS ----------
     def _build_vars(self) -> None:
@@ -923,10 +1049,64 @@ class YouTubeDownloaderApp:
             small=True,
         ).pack(side="right")
 
+    # ---------- UPDATE BANNER ----------
+    def _build_update_banner(self) -> None:
+        self.update_banner_text = tk.StringVar(value="")
+        self.update_banner = tk.Frame(
+            self.root,
+            bg=COLORS["panel_alt"],
+            highlightbackground=COLORS["amber"],
+            highlightthickness=1,
+        )
+
+        tk.Label(
+            self.update_banner,
+            textvariable=self.update_banner_text,
+            bg=COLORS["panel_alt"],
+            fg=COLORS["text"],
+            font=FONT_MONO_SM,
+            justify="left",
+            anchor="w",
+            wraplength=620,
+        ).pack(fill="x", padx=10, pady=(8, 4))
+
+        banner_actions = tk.Frame(self.update_banner, bg=COLORS["panel_alt"])
+        banner_actions.pack(fill="x", padx=10, pady=(0, 8))
+
+        self.update_banner_btn = TerminalButton(
+            banner_actions,
+            text="[ UPDATE_ALL ]",
+            command=self.update_dependencies,
+            accent=True,
+            small=True,
+        )
+        self.update_banner_btn.pack(side="right", padx=(8, 0))
+
+        TerminalButton(
+            banner_actions,
+            text="[ LATER ]",
+            command=self.hide_update_banner,
+            small=True,
+        ).pack(side="right")
+
+    def _show_update_banner(self) -> None:
+        if not self.update_banner.winfo_manager():
+            self.update_banner.pack(
+                fill="x",
+                padx=14,
+                pady=(0, 8),
+                before=self.input_panel,
+            )
+
+    def hide_update_banner(self) -> None:
+        if self.update_banner.winfo_manager():
+            self.update_banner.pack_forget()
+
     # ---------- URL ----------
     def _build_input_panel(self) -> None:
         panel = Panel(self.root, "INPUT_SOURCE")
         panel.pack(fill="x", padx=14, pady=(0, 10))
+        self.input_panel = panel
 
         tk.Label(
             panel.body,
@@ -1287,6 +1467,11 @@ class YouTubeDownloaderApp:
             self.config.save()
 
     def on_get_info(self) -> None:
+        if self.dependency_update_running:
+            self._set_status(
+                "DEPENDENCY_UPDATE_IN_PROGRESS", "WAIT", COLORS["amber"]
+            )
+            return
         if self.is_downloading or self.is_fetching:
             return
         url = self.url_var.get().strip()
@@ -1309,6 +1494,11 @@ class YouTubeDownloaderApp:
         self.worker.start_get_info(url)
 
     def on_start_dl(self) -> None:
+        if self.dependency_update_running:
+            self._set_status(
+                "DEPENDENCY_UPDATE_IN_PROGRESS", "WAIT", COLORS["amber"]
+            )
+            return
         if self.is_downloading or self.is_fetching:
             return
         url = self.url_var.get().strip()
@@ -1437,6 +1627,62 @@ class YouTubeDownloaderApp:
             self.is_downloading = False
             self._finish_download(False, None, None)
 
+        elif kind == "deps_checked":
+            report = item[1] if len(item) > 1 and item[1] is not None else []
+            manual = bool(item[2]) if len(item) > 2 else False
+            error = item[3] if len(item) > 3 else None
+            self.dependency_check_running = False
+            self.dependency_report = report
+            self._dependency_error = error
+            self._refresh_settings_diagnostics()
+
+            updates = [entry for entry in report if entry.needs_update]
+            unknown = [entry for entry in report if entry.status == "unknown"]
+            if updates:
+                self.update_banner_text.set(summarize_updates(report))
+                self._show_update_banner()
+                if manual:
+                    self._set_status(
+                        "UPDATES_AVAILABLE", "UPDATE", COLORS["amber"]
+                    )
+            else:
+                self.hide_update_banner()
+                if manual:
+                    if unknown:
+                        self._set_status(
+                            "DEPENDENCY_CHECK_FAILED", "ERROR", COLORS["red"]
+                        )
+                    else:
+                        self._set_status(
+                            "DEPENDENCIES_UP_TO_DATE",
+                            "READY",
+                            COLORS["green"],
+                        )
+
+        elif kind == "deps_update_done":
+            success = bool(item[1]) if len(item) > 1 else False
+            message = str(item[2]) if len(item) > 2 else ""
+            self.dependency_update_running = False
+            self.update_banner_btn.configure(state="normal")
+            if success:
+                self._dependency_updated = True
+                self.dependency_report = None
+                self.hide_update_banner()
+                self._set_status(
+                    "DEPENDENCIES_UPDATED", "DONE", COLORS["green"]
+                )
+                self._flash_status_dot(COLORS["green"])
+            else:
+                self._set_status(
+                    "DEPENDENCY_UPDATE_FAILED", "ERROR", COLORS["red"]
+                )
+                self._flash_status_dot(COLORS["red"])
+            self._refresh_settings_diagnostics()
+            if success:
+                messagebox.showinfo("Dependencies", message)
+            else:
+                messagebox.showerror("Dependencies", message)
+
         elif kind == "error":
             self.is_downloading = False
             self.is_fetching = False
@@ -1482,7 +1728,7 @@ class YouTubeDownloaderApp:
             self._settings_win.focus_force()
             return
         self._settings_win = SettingsWindow(
-            self.root, self.config, self._apply_settings
+            self.root, self.config, self._apply_settings, self
         )
         self._settings_win.grab()
 
@@ -1494,8 +1740,167 @@ class YouTubeDownloaderApp:
         self._set_status("CONFIG_SAVED", "READY", COLORS["green"])
         self._flash_status_dot(COLORS["green"])
 
+    # ---------- DEPENDENCIES ----------
+    def _dependency_packages(self) -> list[str]:
+        return load_requirement_names(
+            os.path.join(BASE_DIR, "requirements.txt")
+        )
+
+    def _run_startup_dependency_check(self) -> None:
+        self._auto_check_job = None
+        self.check_dependencies(manual=False)
+
+    def check_dependencies(self, manual: bool = False) -> None:
+        if getattr(sys, "frozen", False):
+            if manual:
+                messagebox.showinfo(
+                    "Dependencies",
+                    "В EXE-сборке проверка и обновление зависимостей недоступны.\n"
+                    "Запустите приложение из исходников или пересоберите EXE.",
+                )
+            return
+        if self.dependency_update_running:
+            if manual:
+                self._set_status(
+                    "DEPENDENCY_UPDATE_IN_PROGRESS", "WAIT", COLORS["amber"]
+                )
+            return
+        if self.dependency_check_running:
+            if manual:
+                self._set_status(
+                    "DEPENDENCY_CHECK_IN_PROGRESS", "WAIT", COLORS["amber"]
+                )
+            return
+
+        self.dependency_check_running = True
+        self._dependency_error = None
+        self._dependency_updated = False
+        if manual:
+            self._set_status(
+                "CHECKING_DEPENDENCIES...", "CHECKING", COLORS["amber"]
+            )
+        self._refresh_settings_diagnostics()
+        threading.Thread(
+            target=self._run_dependency_check,
+            args=(self._dependency_packages(), manual),
+            daemon=True,
+        ).start()
+
+    def _run_dependency_check(
+        self, packages: list[str], manual: bool
+    ) -> None:
+        error: Optional[str] = None
+        try:
+            report = check_dependencies(packages)
+        except Exception as exc:
+            report = []
+            error = str(exc)
+        self.ui_queue.put(("deps_checked", report, manual, error))
+
+    def update_dependencies(self) -> None:
+        if self.dependency_update_running:
+            return
+        if self.dependency_check_running:
+            self._set_status(
+                "DEPENDENCY_CHECK_IN_PROGRESS", "WAIT", COLORS["amber"]
+            )
+            return
+        if getattr(sys, "frozen", False):
+            messagebox.showinfo(
+                "Dependencies",
+                "Встроенная EXE-сборка не может обновлять зависимости через pip.\n"
+                "Обновите исходники и пересоберите приложение.",
+            )
+            return
+        if self.is_downloading or self.is_fetching:
+            messagebox.showinfo(
+                "Dependencies",
+                "Дождитесь завершения текущей загрузки или получения метаданных.",
+            )
+            return
+
+        self.dependency_update_running = True
+        self._dependency_updated = False
+        self._set_status(
+            "UPDATING_DEPENDENCIES...", "UPDATING", COLORS["amber"]
+        )
+        self.update_banner_btn.configure(state="disabled")
+        self._refresh_settings_diagnostics()
+        threading.Thread(
+            target=self._run_dependency_update,
+            args=(self._dependency_packages(),),
+            daemon=True,
+        ).start()
+
+    def _run_dependency_update(self, packages: list[str]) -> None:
+        try:
+            success, message = update_packages(packages)
+            self.ui_queue.put(("deps_update_done", success, message))
+        except Exception as exc:
+            self.ui_queue.put(("deps_update_done", False, str(exc)))
+
+    def get_dependency_summary(self) -> str:
+        if getattr(sys, "frozen", False):
+            return (
+                "EXE-сборка: проверка и обновление зависимостей "
+                "недоступны."
+            )
+        if self.dependency_update_running:
+            return "Обновление зависимостей..."
+        if self.dependency_check_running:
+            return "Проверка версий..."
+        if self._dependency_updated:
+            return (
+                "Обновление зависимостей завершено. "
+                "Перезапустите приложение."
+            )
+        report = self.dependency_report
+        if report is None:
+            return "Проверка ещё не выполнялась."
+        if self._dependency_error:
+            return f"Ошибка проверки: {self._dependency_error[:160]}"
+
+        updates = [item for item in report if item.needs_update]
+        unknown = [item for item in report if item.status == "unknown"]
+        if updates:
+            lines = []
+            for item in updates[:6]:
+                if item.installed:
+                    lines.append(
+                        f"{item.name}: {item.installed} -> {item.latest}"
+                    )
+                else:
+                    lines.append(
+                        f"{item.name}: не установлено -> {item.latest}"
+                    )
+            if len(updates) > 6:
+                lines.append(f"... и ещё {len(updates) - 6}")
+            return "Доступны обновления:\n" + "\n".join(lines)
+        if unknown:
+            return f"Не удалось проверить {len(unknown)} пакет(ов)."
+        return f"Все зависимости актуальны ({len(report)})."
+
+    def _refresh_settings_diagnostics(self) -> None:
+        if (
+            self._settings_win is not None
+            and self._settings_win.winfo_exists()
+        ):
+            self._settings_win.refresh_diagnostics()
+
     # ---------- CLOSE ----------
     def _on_close(self) -> None:
+        if self.dependency_update_running:
+            if not messagebox.askyesno(
+                "Dependencies",
+                "Обновление зависимостей ещё выполняется. Закрыть приложение?",
+            ):
+                return
+        if self._auto_check_job is not None:
+            try:
+                self.root.after_cancel(self._auto_check_job)
+            except tk.TclError:
+                pass
+            self._auto_check_job = None
         self._pulse_running = False
         self.abort_event.set()
         self.animator.cancel_all()

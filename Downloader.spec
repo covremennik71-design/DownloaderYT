@@ -49,6 +49,7 @@ a = Analysis(
         'json',
         'threading',
         'url_utils',
+        'dependency_utils',
     ],
     hookspath=[],
     hooksconfig={},

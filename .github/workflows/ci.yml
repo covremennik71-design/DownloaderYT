@@ -23,3 +23,14 @@ jobs:
           assert normalize_youtube_url("https://www.youtube.com/watch?v=dQw4w9WgXcQ&list=PL123") == "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
           print("url_utils OK")
           PY
+      - name: Smoke-test dependency helpers
+        run: |
+          python - <<'PY'
+          from dependency_utils import is_newer_version, load_requirement_names
+
+          names = load_requirement_names("requirements.txt")
+          assert "yt-dlp" in [name.lower() for name in names]
+          assert is_newer_version("2.0.0", "1.0.0")
+          assert not is_newer_version("1.0.0", "1.0.0")
+          print("dependency_utils OK")
+          PY
